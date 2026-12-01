@@ -8,6 +8,7 @@ import jakarta.persistence.*;
 @Entity
 @Data
 @Table(name = "products")
+@AllArgsConstructor
 public class Product {
 
     @GeneratedValue(strategy = GenerationType.IDENTITY)
