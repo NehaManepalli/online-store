@@ -9,6 +9,7 @@ import jakarta.persistence.*;
 @Data
 @Table(name = "products")
 @AllArgsConstructor
+@NoArgsConstructor
 public class Product {
 
     @GeneratedValue(strategy = GenerationType.IDENTITY)
