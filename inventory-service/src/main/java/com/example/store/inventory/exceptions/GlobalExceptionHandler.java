@@ -66,7 +66,7 @@ public class GlobalExceptionHandler {
         Throwable root = e.getMostSpecificCause();
         if (root instanceof SQLException sql && "23505".equals(sql.getSQLState())) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
-                    .body(new ErrorResponse("Resource already exists", null,"RESOURCE_ALREADY_EXISTS"));
+                    .body(new ErrorResponse("Resource already exists", null,"DUPLICATE_RESERVATION"));
         }
         log.error("Data integrity violation", e);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)

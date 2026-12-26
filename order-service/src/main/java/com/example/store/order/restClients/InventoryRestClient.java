@@ -4,16 +4,14 @@ import com.example.store.order.dtos.CreateReservationRequest;
 import com.example.store.order.dtos.ErrorResponse;
 import com.example.store.order.dtos.ProductResponse;
 import com.example.store.order.dtos.ReservationResult;
-import com.example.store.order.exceptions.ConflictException;
-import com.example.store.order.exceptions.EntityNotFoundException;
-import com.example.store.order.exceptions.InventoryServiceException;
-import com.example.store.order.exceptions.ReservationConflictException;
+import com.example.store.order.exceptions.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 @Component
@@ -71,20 +69,10 @@ public class InventoryRestClient {
                             status -> status.value() == 409,
                             ((request, response) -> {
                                 ErrorResponse errorResponse = objectMapper.readValue(response.getBody(),ErrorResponse.class);
-                                if("INSUFFICIENT_STOCK".equals(errorResponse.errorCode())) {
-                                    throw new ReservationConflictException("Stock reservation conflict",e);
+                                if(errorResponse == null || errorResponse.errorCode() == null || errorResponse.errorCode().isBlank()){
+                                    throw new InventoryServiceException("Error response or errorCode is missing");
                                 }
-                                else if("RESERVATION_RELEASED".equals(errorResponse.errorCode())){
-                                    throw new ConflictException("Reservation already released");
-                                }
-                                else if("RESERVATION_PAYLOAD_MISMATCH".equals(errorResponse.errorCode())){
-                                    throw new ReservationConflictException("Reservation payload mismatch with existing",e);
-                                }
-                                else if("DUPLICATE_RESERVATION".equals(errorResponse.errorCode())){
-                                    throw new ReservationConflictException("Duplicate reservation",e);
-                                } else {
-
-                                }
+                                throw new ReservationConflictException("Reservation conflict",errorResponse.errorCode());
                             })
                     ).onStatus(
                             HttpStatusCode::is5xxServerError,
@@ -99,6 +87,9 @@ public class InventoryRestClient {
             return reservationResult;
         } catch(ResourceAccessException e){
             throw new InventoryServiceException("Unable to communicate with inventory service",e);
+        } catch(JacksonException e){
+            throw new InventoryServiceException(
+                    "Malformed error response from inventory service", e);
         }
 
     }

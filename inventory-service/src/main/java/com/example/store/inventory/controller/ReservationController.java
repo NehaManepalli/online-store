@@ -24,10 +24,10 @@ public class ReservationController {
     }
 
     @PostMapping
-    public ResponseEntity<List<Reservation>> reserve(@Valid @RequestBody CreateReservationRequest request) {
+    public ResponseEntity<ReservationResult> reserve(@Valid @RequestBody CreateReservationRequest request) {
         ReservationResult result = reservationService.createReservation(request);
         HttpStatus status = result.result() ? HttpStatus.CREATED : HttpStatus.OK;
-        return ResponseEntity.status(status).body(result.reservations());
+        return ResponseEntity.status(status).body(result);
     }
 
 

@@ -77,7 +77,7 @@ public class ReservationService {
             boolean anyReleased = existingReservations.stream().anyMatch(reservation -> reservation.getStatus() == ReservationStatus.RELEASED);
             if(anyReleased){
                 throw new ConflictException(
-                        "RESERVATION_ALREADY_RELEASED",
+                        "RESERVATION_RELEASED",
                         "Reservation is already released : " + request.orderId());
             }
             return new ReservationResult(true,existingReservations);

@@ -3,9 +3,7 @@ package com.example.store.order.services;
 import com.example.store.order.dtos.*;
 import com.example.store.order.entities.OrderItem;
 import com.example.store.order.entities.OrderStatus;
-import com.example.store.order.exceptions.ConflictException;
-import com.example.store.order.exceptions.EntityNotFoundException;
-import com.example.store.order.exceptions.ReservationConflictException;
+import com.example.store.order.exceptions.*;
 import com.example.store.order.repositories.OrderRepository;
 import com.example.store.order.entities.Order;
 import com.example.store.order.helpers.OrderMapper;
@@ -41,6 +39,11 @@ public class OrderService {
         }
     }
 
+    private Order getOrderOrThrow(Long orderId) {
+        return orderRepository.findById(orderId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Order not found for id: " + orderId));
+    }
 
     public OrderResponse createOrder(CreateOrderRequest request) {
         Order order = new Order();
@@ -69,6 +72,15 @@ public class OrderService {
         }
     }
 
+    private void processFailure(Long orderId) {
+        restClient.releaseProducts(orderId);
+        int updatedRows = orderRepository.updateOrderStatus(
+                orderId, OrderStatus.FAILURE_PENDING, OrderStatus.FAILED);
+        if(updatedRows == 0){
+            log.info("Order {} is not longer in FAILURE_PENDING state", orderId);
+        }
+    }
+
     private Order processReservation(Order order) {
         CreateReservationRequest reservationRequest = orderMapper.toReservationRequest(order);
 
@@ -77,38 +89,76 @@ public class OrderService {
         Long orderId = order.getId();
 
         try {
-             reservationResult = restClient.reserveProducts(reservationRequest);
+            reservationResult = restClient.reserveProducts(reservationRequest);
 
-        } catch (EntityNotFoundException | ReservationConflictException e) {
+        } catch (EntityNotFoundException e) {
             orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.FAILED);
             throw e;
-        } catch (ConflictException e){
-            order = orderRepository.findByIdWithItems(orderId)
-                    .orElseThrow(() -> new EntityNotFoundException("No order found for id : " + orderId));
-            if(!order.getStatus().equals(OrderStatus.PENDING)){
-                log.error("Order is not pending");
+        } catch (ReservationConflictException e) {
+            if ("INSUFFICIENT_STOCK".equals(e.getErrorCode())) {
+                orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.FAILED);
+                throw e;
+            }
+            else if ("DUPLICATE_RESERVATION".equals(e.getErrorCode())) {
+                log.info("Duplicate reservation is in progress");
+                throw e;
+            }
+            else if ("RESERVATION_PAYLOAD_MISMATCH".equals(e.getErrorCode())) {
+                log.info("Request mismatch with existing reservation");
+
+                OrderStatus orderStatus = getOrderOrThrow(orderId).getStatus();
+                if(OrderStatus.PENDING.equals(orderStatus)){
+                    log.info("Current order status is PENDING, initiating compensating action");
+                    int updateRows = orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.FAILURE_PENDING);
+                    if(updateRows == 1) {
+                        processFailure(orderId);
+                    }
+                }
+                throw new InvalidRequestException(e.getMessage(), e.getErrorCode());
+
+            }
+            else if ("RESERVATION_RELEASED".equals(e.getErrorCode())) {
+                OrderStatus orderStatus = getOrderOrThrow(orderId).getStatus();
+                String message = "Reservation was requested for already released reservation";
+
+                if (orderStatus.equals(OrderStatus.CANCELLED) || orderStatus.equals(OrderStatus.CANCELLATION_PENDING) || orderStatus.equals(OrderStatus.FAILED)) {
+                    message = "Order status is changed by another request, current order status is " + orderStatus;
+                }
+                else if (orderStatus.equals(OrderStatus.CONFIRMED)) {
+                    message = "Order status is confirmed but reservation returned conflict";
+                }
+                else if (orderStatus.equals(OrderStatus.PENDING)) {
+                    message = "Order status is pending but reservation is already released";
+                    orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.FAILED);
+                }
+                log.info(message);
+                throw new ConflictException(message);
             }
             throw e;
+        }
+
+        if (!reservationResult.result()) {
+            String message = "Unexpected reservation result for order : " + orderId;
+            log.info(message);
+            throw new InventoryServiceException(message);
         }
 
         int updatedRows = orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.CONFIRMED);
-        if(updatedRows == 0){
-            Order updatedOrder = orderRepository.findByIdWithItems(orderId)
-                    .orElseThrow(() -> new EntityNotFoundException("No order found for id : " + orderId));
+        if (updatedRows == 0) {
+            Order updatedOrder = getOrderOrThrow(orderId);
             OrderStatus orderStatus = updatedOrder.getStatus();
 
-            if(reservationResult.result()) {
-                if (orderStatus == OrderStatus.CONFIRMED) {
-                    log.info("Order confirmed by another thread");
-                }
-                if (orderStatus == OrderStatus.CANCELLED || orderStatus == OrderStatus.FAILED) {
-                    log.info("Order cancelled by another request, triggering compensation");
-                    restClient.releaseProducts(orderId);
-                }
+            if (orderStatus == OrderStatus.CONFIRMED) {
+                log.info("Order confirmed by another thread");
             }
+            if (orderStatus == OrderStatus.CANCELLED || orderStatus == OrderStatus.FAILED) {
+                log.info("Order cancelled by another request, triggering compensation");
+                restClient.releaseProducts(orderId);
+            }
+
         }
 
-        return orderRepository.findByIdWithItems(orderId).orElseThrow(()->new EntityNotFoundException("No order found for id : " + orderId));
+        return getOrderOrThrow(orderId);
     }
 
     private Order processCancellation(Order order){
@@ -119,11 +169,11 @@ public class OrderService {
             log.warn("Cancellation status transition skipped for order: {}",
                     orderId);
         }
-        return orderRepository.findByIdWithItems(orderId).orElseThrow(() -> new EntityNotFoundException("No order found for id : " + orderId));
+        return getOrderOrThrow(orderId);
     }
 
     public OrderResponse cancelOrder(Long orderId){
-        Order order = orderRepository.findByIdWithItems(orderId).orElseThrow(() -> new EntityNotFoundException("No order found for id : " + orderId));
+        Order order = getOrderOrThrow(orderId);
         if(OrderStatus.CONFIRMED == order.getStatus()){
             int result = orderRepository.updateOrderStatus(orderId, OrderStatus.CONFIRMED, OrderStatus.CANCELLATION_PENDING);
             if (result == 1) {
@@ -131,10 +181,7 @@ public class OrderService {
                         processCancellation(order)
                 );
             }
-            order = orderRepository.findByIdWithItems(orderId)
-                    .orElseThrow(() -> new EntityNotFoundException(
-                            "No order found for id : " + orderId
-                    ));
+            order = getOrderOrThrow(orderId);
 
         }
         if(OrderStatus.CANCELLATION_PENDING == order.getStatus()){
@@ -143,7 +190,9 @@ public class OrderService {
         if(OrderStatus.CANCELLED == order.getStatus()){
             return orderMapper.toOrderResponse(order);
         }
-        throw new ConflictException("");
+        throw new ConflictException(
+                "Cannot cancel order in " + order.getStatus() + " state"
+        );
 
     }
 
@@ -158,4 +207,18 @@ public class OrderService {
             }
         }
     }
+
+    public void reconcileFailurePendingOrders(){
+        List<Order> orders = orderRepository.findByStatusAndStatusUpdatedAtBefore(OrderStatus.FAILURE_PENDING, LocalDateTime.now().minusMinutes(2L));
+
+        for (Order order : orders) {
+            try {
+                processFailure(order.getId());
+            } catch(Exception e){
+                log.error("Failure pending reconciliation failed for order : "+ order.getId(),e);
+            }
+        }
+    }
+
+
 }

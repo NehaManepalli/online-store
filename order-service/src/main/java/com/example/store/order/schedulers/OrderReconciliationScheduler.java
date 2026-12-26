@@ -20,4 +20,7 @@ public class OrderReconciliationScheduler {
     public void reconcileCancellationPendingOrders(){
         orderService.reconcileCancellationPendingOrders();
     }
+
+    @Scheduled(fixedDelay =  60000)
+    public void reconcileFailurePendingOrders() { orderService.reconcileFailurePendingOrders();}
 }
