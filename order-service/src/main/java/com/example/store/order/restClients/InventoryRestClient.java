@@ -1,8 +1,10 @@
 package com.example.store.order.restClients;
 
 import com.example.store.order.dtos.CreateReservationRequest;
+import com.example.store.order.dtos.ErrorResponse;
 import com.example.store.order.dtos.ProductResponse;
 import com.example.store.order.dtos.ReservationResult;
+import com.example.store.order.exceptions.ConflictException;
 import com.example.store.order.exceptions.EntityNotFoundException;
 import com.example.store.order.exceptions.InventoryServiceException;
 import com.example.store.order.exceptions.ReservationConflictException;
@@ -12,12 +14,18 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.ObjectMapper;
 
 @Component
-@RequiredArgsConstructor
 public class InventoryRestClient {
 
     private final RestClient inventoryClient;
+    private final ObjectMapper objectMapper;
+
+    public InventoryRestClient(RestClient inventoryClient){
+        this.inventoryClient = inventoryClient;
+        this.objectMapper = new ObjectMapper();
+    }
 
     public ProductResponse getProductById(Long productId){
         try {
@@ -62,7 +70,21 @@ public class InventoryRestClient {
                     .onStatus(
                             status -> status.value() == 409,
                             ((request, response) -> {
-                                throw new ReservationConflictException("Stock reservation conflict");
+                                ErrorResponse errorResponse = objectMapper.readValue(response.getBody(),ErrorResponse.class);
+                                if("INSUFFICIENT_STOCK".equals(errorResponse.errorCode())) {
+                                    throw new ReservationConflictException("Stock reservation conflict",e);
+                                }
+                                else if("RESERVATION_RELEASED".equals(errorResponse.errorCode())){
+                                    throw new ConflictException("Reservation already released");
+                                }
+                                else if("RESERVATION_PAYLOAD_MISMATCH".equals(errorResponse.errorCode())){
+                                    throw new ReservationConflictException("Reservation payload mismatch with existing",e);
+                                }
+                                else if("DUPLICATE_RESERVATION".equals(errorResponse.errorCode())){
+                                    throw new ReservationConflictException("Duplicate reservation",e);
+                                } else {
+
+                                }
                             })
                     ).onStatus(
                             HttpStatusCode::is5xxServerError,

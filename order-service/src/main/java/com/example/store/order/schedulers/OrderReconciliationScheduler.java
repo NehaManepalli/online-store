@@ -1,4 +1,4 @@
-package schedulers;
+package com.example.store.order.schedulers;
 
 import com.example.store.order.services.OrderService;
 import lombok.RequiredArgsConstructor;
@@ -14,5 +14,10 @@ public class OrderReconciliationScheduler {
     @Scheduled(fixedDelay = 60000)
     public void reconcilePendingOrders(){
         orderService.reconcilePendingOrders();
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    public void reconcileCancellationPendingOrders(){
+        orderService.reconcileCancellationPendingOrders();
     }
 }

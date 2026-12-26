@@ -5,14 +5,18 @@ import jakarta.persistence.*;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import lombok.Data;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 @Entity
 @Table(name = "orders")
-@Data
+@Getter
+@Setter
 public class Order {
 
     @Id
@@ -32,9 +36,12 @@ public class Order {
             cascade = CascadeType.ALL,
             orphanRemoval = true
     )
-    private List<OrderItem> items;
+    private List<OrderItem> items = new ArrayList<>();
 
     private LocalDateTime createdAt;
+
+    @Column(nullable = false)
+    private LocalDateTime statusUpdatedAt;
 
     public void addItem(OrderItem item){
         items.add(item);
@@ -49,5 +56,6 @@ public class Order {
     @PrePersist
     private void onCreate(){
         createdAt = LocalDateTime.now();
+        statusUpdatedAt = createdAt;
     }
 }

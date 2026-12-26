@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import java.awt.*;
 import java.util.*;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Service
 public class ReservationService {
@@ -32,6 +33,29 @@ public class ReservationService {
         this.productRepository = productRepository;
     }
 
+    private boolean isMatchingReservation(
+            List<ReservationItem> requestedItems,
+            List<Reservation> existingReservations) {
+
+        if (requestedItems.size() != existingReservations.size()) {
+            return false;
+        }
+
+        Map<Long, Integer> requestedMap = requestedItems.stream()
+                .collect(Collectors.toMap(
+                        ReservationItem::productId,
+                        ReservationItem::quantity
+                ));
+
+        Map<Long, Integer> existingMap = existingReservations.stream()
+                .collect(Collectors.toMap(
+                        Reservation::getProductId,
+                        Reservation::getQuantity
+                ));
+
+        return requestedMap.equals(existingMap);
+    }
+
     @Transactional
     public ReservationResult createReservation(CreateReservationRequest request) {
         Set<Long> seen = new HashSet<>();
@@ -43,11 +67,20 @@ public class ReservationService {
         }
         List<Reservation> existingReservations = reservationRepository.findByOrderId(request.orderId());
         if(!existingReservations.isEmpty()){
+            if(!isMatchingReservation(request.items(),existingReservations)){
+                throw new ConflictException(
+                        "RESERVATION_PAYLOAD_MISMATCH",
+                        "Reservation payload mismatch for order: "
+                                + request.orderId()
+                );
+            }
             boolean anyReleased = existingReservations.stream().anyMatch(reservation -> reservation.getStatus() == ReservationStatus.RELEASED);
             if(anyReleased){
-                throw new ConflictException("Reservation is already released : " + request.orderId());
+                throw new ConflictException(
+                        "RESERVATION_ALREADY_RELEASED",
+                        "Reservation is already released : " + request.orderId());
             }
-            return new ReservationResult(false,existingReservations);
+            return new ReservationResult(true,existingReservations);
         }
 
         List<ReservationItem> items = new ArrayList<>(request.items());   // copy, then sort

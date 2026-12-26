@@ -41,9 +41,9 @@ public class OrderService {
         }
     }
 
+
     public OrderResponse createOrder(CreateOrderRequest request) {
         Order order = new Order();
-        order.setItems(new ArrayList<>());
         order.setTotalAmount(BigDecimal.ZERO);
 
         for(OrderItemRequest item: request.orderItems()){
@@ -58,7 +58,7 @@ public class OrderService {
     }
 
     public void reconcilePendingOrders() {
-        List<Order> orders = orderRepository.findByStatusAndCreatedAtBefore(OrderStatus.PENDING, LocalDateTime.now().minusMinutes(2L));
+        List<Order> orders = orderRepository.findByStatusAndStatusUpdatedAtBefore(OrderStatus.PENDING, LocalDateTime.now().minusMinutes(2L));
 
         for (Order order : orders) {
             try {
@@ -74,19 +74,27 @@ public class OrderService {
 
         ReservationResult reservationResult;
 
+        Long orderId = order.getId();
+
         try {
              reservationResult = restClient.reserveProducts(reservationRequest);
 
-        } catch (EntityNotFoundException e) {
-            orderRepository.updateOrderStatus(order.getId(), OrderStatus.PENDING, OrderStatus.FAILED);
+        } catch (EntityNotFoundException | ReservationConflictException e) {
+            orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.FAILED);
+            throw e;
+        } catch (ConflictException e){
+            order = orderRepository.findByIdWithItems(orderId)
+                    .orElseThrow(() -> new EntityNotFoundException("No order found for id : " + orderId));
+            if(!order.getStatus().equals(OrderStatus.PENDING)){
+                log.error("Order is not pending");
+            }
             throw e;
         }
 
-        int updatedRows = orderRepository.updateOrderStatus(order.getId(), OrderStatus.PENDING,
-                reservationResult.result() ? OrderStatus.CONFIRMED : OrderStatus.FAILED);
+        int updatedRows = orderRepository.updateOrderStatus(orderId, OrderStatus.PENDING, OrderStatus.CONFIRMED);
         if(updatedRows == 0){
-            Order updatedOrder = orderRepository.findByIdWithItems(order.getId())
-                    .orElseThrow(() -> new EntityNotFoundException("No order found for id : " + order.getId()));
+            Order updatedOrder = orderRepository.findByIdWithItems(orderId)
+                    .orElseThrow(() -> new EntityNotFoundException("No order found for id : " + orderId));
             OrderStatus orderStatus = updatedOrder.getStatus();
 
             if(reservationResult.result()) {
@@ -95,12 +103,12 @@ public class OrderService {
                 }
                 if (orderStatus == OrderStatus.CANCELLED || orderStatus == OrderStatus.FAILED) {
                     log.info("Order cancelled by another request, triggering compensation");
-                    restClient.releaseProducts(order.getId());
+                    restClient.releaseProducts(orderId);
                 }
             }
         }
 
-        return orderRepository.findByIdWithItems(order.getId()).orElseThrow(()->new EntityNotFoundException("No order found for id : " + order.getId()));
+        return orderRepository.findByIdWithItems(orderId).orElseThrow(()->new EntityNotFoundException("No order found for id : " + orderId));
     }
 
     private Order processCancellation(Order order){
@@ -140,7 +148,7 @@ public class OrderService {
     }
 
     public void reconcileCancellationPendingOrders(){
-        List<Order> orders = orderRepository.findByStatusAndCreatedAtBefore(OrderStatus.CANCELLATION_PENDING, LocalDateTime.now().minusMinutes(2L));
+        List<Order> orders = orderRepository.findByStatusAndStatusUpdatedAtBefore(OrderStatus.CANCELLATION_PENDING, LocalDateTime.now().minusMinutes(2L));
 
         for (Order order : orders) {
             try {

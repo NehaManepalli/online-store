@@ -2,6 +2,8 @@ package com.example.store.order.repositories;
 
 import com.example.store.order.entities.Order;
 import com.example.store.order.entities.OrderStatus;
+import jakarta.transaction.Transactional;
+import org.springframework.cglib.core.Local;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -18,10 +20,13 @@ public interface OrderRepository extends JpaRepository<Order,Long> {
     Optional<Order> findByIdWithItems(@Param("id") Long id);
 
     @EntityGraph(attributePaths = "items")
-    List<Order> findByStatusAndCreatedAtBefore(OrderStatus status,LocalDateTime timestamp);
+    List<Order> findByStatusAndStatusUpdatedAtBefore(OrderStatus status,LocalDateTime timestamp);
 
     @Modifying
-    @Query("UPDATE Order set status = :status where id = :id and status = :oldStatus")
-    int updateOrderStatus(@Param("id") Long orderId, @Param("oldStatus") OrderStatus oldStatus, @Param("status") OrderStatus status);
+    @Transactional
+    @Query("UPDATE Order set status = :status, statusUpdatedAt = CURRENT_TIMESTAMP where id = :id and status = :oldStatus")
+    int updateOrderStatus(@Param("id") Long orderId,
+                          @Param("oldStatus") OrderStatus oldStatus,
+                          @Param("status") OrderStatus status);
 
 }
